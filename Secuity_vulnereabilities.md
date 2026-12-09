@@ -1,8 +1,8 @@
-1. Executive Summary & v1 Delta
-1.1 Overall Risk Assessment
+## 1. Executive Summary & v1 Delta
+# 1.1 Overall Risk Assessment
 Overall Rating: LOW — The addon correctly implements birth-time modification on Windows via CreateFileW + SetFileTime. No memory-safety bugs, integer overflows, or handle leaks were found in the audited paths. The sole user-visible defect is a documentation bug in the error string ("seconds btime" vs. actual millisecond expectation).
-1.2 v1 Critical Finding #1 — RULED OUT (False Positive)
-v1 Claim: "Critical FILETIME conversion bug" at ~0x18000251a–0x180002543 involving constant 0xa9730b66800 and IMUL ..., 0x2710.
+# 1.2 v1 Critical Finding #1 — RULED OUT (False Positive)
+# v1 Claim: "Critical FILETIME conversion bug" at ~0x18000251a–0x180002543 involving constant 0xa9730b66800 and IMUL ..., 0x2710.
 Ground-Truth Verification:
 Item
 0xa9730b66800 (hex)
@@ -19,7 +19,7 @@ Assembly Evidence (0x18000251a–0x180002543):
 0x18000253f: SAR RAX, 0x20                    ; arithmetic shift → high 32 bits
 0x180002543: MOV dword ptr [RBP + -0x5d], EAX ; dwHighDateTime
 0x180002546: CALL qword ptr [0x180014008]     ; SetFileTime(hFile, &local_c0, NULL, NULL)
-Why v1 Was Wrong:  
+# Why v1 Was Wrong:  
 The v1 analysis confused Unix seconds (common in JS Date.now()/1000) with Unix milliseconds (what napi_get_value_int64 extracts from a JS number). The code:
 1. Calls napi_get_value_int64 → extracts a signed 64-bit integer from the JS argument
 2. Treats that integer as milliseconds since Unix epoch
@@ -29,7 +29,7 @@ The error string at 0x18001bd68 reads:
 "bad arguments, expected: (buffer path, seconds btime)"  
 This is a documentation bug — the string says "seconds" but the code expects milliseconds. If a caller passes Unix seconds, the resulting birth time will be ~year 1601 + seconds (effectively year 1601). This is a usability bug, not a security vulnerability.
 Classification: RULED OUT / SAFE — The conversion math is correct for millisecond input.
-2. Function, Address & N-API Map
+# 2. Function, Address & N-API Map
 Address	Function / Symbol
 0x180002910	napi_register_module_v1
 0x180002900	node_api_module_get_api_version_v1
@@ -41,8 +41,8 @@ Address	Function / Symbol
 0x1800013d0	FUN_1800013d0
 0x1800054dc	FUN_1800054dc
 0x1800011a0	FUN_1800011a0
-3. End-to-End Execution & Taint Flow
-3.1 Call Graph (Simplified)
+# 3. End-to-End Execution & Taint Flow
+# 3.1 Call Graph (Simplified)
 napi_register_module_v1 (0x180002910)
   └─ FUN_180002720 (0x180002720) → FUN_180002af0 (0x180002af0)
        └─ Registers JS function "btime" → callback = FUN_180001680 (0x180001680)
@@ -67,19 +67,19 @@ JS: btime(bufferPath, msSinceEpoch[, callback])
         ├─ CloseHandle(hFile)
         ├─ GetLastError → negate → napi_create_double → return status
         └─ On any error: FUN_1800013d0 + FUN_1800054dc (throw)
-3.2 Taint Flow Summary
+# 3.2 Taint Flow Summary
 Taint Source
 argv[0] (Buffer → UTF-8 string)
 argv[1] (JS number → int64)
 argv[2] (optional callback)
-4. Findings & Contextual Risk Analysis
-4.1 Timestamp & Bounds Behavior
+# 4. Findings & Contextual Risk Analysis
+# 4.1 Timestamp & Bounds Behavior
 Scenario
 Pre-1601 input (negative local_b8 after offset)
 1601–1970 input (small positive local_b8)
 Post-30827 input (FILETIME overflow)
 Caller passes Unix seconds (doc bug)
-4.2 Filesystem & Reparse Points
+# 4.2 Filesystem & Reparse Points
 Property	Value
 Desired Access	0x100 = FILE_WRITE_ATTRIBUTES
 Share Mode	7 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
@@ -93,21 +93,21 @@ Key Finding: The addon follows reparse points (symlinks, junctions, mount points
 2. Attacker can create a symlink at that path pointing to a sensitive target
 3. The Node.js context (Obsidian plugin/XSS) can invoke btime with that path
 Real-world impact in Obsidian: Plugins run in the Electron renderer; they can require('btime') and call it with arbitrary paths. If a malicious plugin (or XSS-injected code) can control the path argument, it can timestomp arbitrary files the Electron process has FILE_WRITE_ATTRIBUTES access to (typically user-writable files). This is a privilege escalation within the user context, not a sandbox escape.
-4.3 Memory & Handle Hygiene
+# 4.3 Memory & Handle Hygiene
 Check
 UTF-8 → UTF-16 allocation
 Integer overflow in alloc
 Handle closure
 Error path cleanup
 N-API ref management
-4.4 Obsidian / Electron Trust Boundary
+# 4.4 Obsidian / Electron Trust Boundary
 Vector
 Malicious plugin calls btime(userPath, timestamp)
 Symlink planting → btime(symlinkPath, ...)
 Path traversal (../../../etc/passwd)
 ADS timestomp
 Conclusion: The addon exposes user-context timestomping to any JavaScript caller. In Obsidian's threat model (plugins = trusted code, XSS = possible), this is a moderate risk — a compromised plugin can forge file creation times, undermining forensic integrity of vault files. Not a sandbox escape or RCE.
-4.5 Binary Hardening & Artifacts
+# 4.5 Binary Hardening & Artifacts
 Mitigation
 ASLR (Dynamic Base)
 High Entropy VA
@@ -119,7 +119,7 @@ SafeSEH
 Authenticode Signature
 Debug Info
 Note: CFG/XFG are linker claims only (Instrumented bit set). The PE header does not enable them (IMAGE_DLLCHARACTERISTICS_GUARD_CF clear). At runtime, CFG/XFG will not be enforced for this DLL unless the host process (Node.js/Electron) opts in globally.
-5. Adversarial Disproof Log & Ruled-Out Hypotheses
+# 5. Adversarial Disproof Log & Ruled-Out Hypotheses
 #	Hypothesis
 1	FILETIME conversion uses wrong epoch offset (seconds vs ms)
 2	Integer overflow in (ms + offset) * 10000
@@ -132,7 +132,7 @@ Note: CFG/XFG are linker claims only (Instrumented bit set). The PE header does 
 9	Path traversal via ..
 10	TOCTOU between path validation and CreateFileW
 6. Concrete Remediation & Hardening Recommendations
-6.1 Code Changes (Priority Order)
+# 6.1 Code Changes (Priority Order)
 #	Change
 1	Fix error string
 2	Add FILE_FLAG_OPEN_REPARSE_POINT
@@ -154,7 +154,7 @@ target_link_options(btime PRIVATE
   /GUARD:EHCONT         # Enable XFG
   /INTEGRITYCHECK       # Force integrity (requires signing)
 )
-6.3 Testing Additions
+# 6.3 Testing Additions
 Test
 Timestamp bounds
 Symlink non-follow
@@ -169,6 +169,6 @@ ev_2eed3cad3e8ff6f62df89d7d12b497ab2b93b93bc5e0c66d0c46059547593d67
 ev_74782d6f8766701e75f44218634715841cab05acd89c846ff11bfd447c05a318
 ev_b9b4f7c806dccffd567672e8aef1cd5b63625e572604344f7634a12cc974064b
 ev_7976550675556fcee02a9d44da5d61431d33da9dcf6f7ca22e3427685cd839c5
-Report Classification: CONFIDENTIAL — Internal Security Research  
-Analyst: REA + Ghidra 12.2 Static Audit  
-Date: 2026-12-06
+## Report Classification: Internal Security Research  
+## Analyst: REA + Ghidra 12.2 Static Audit  
+## Date: 2026-12-06
